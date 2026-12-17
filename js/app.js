@@ -3,6 +3,8 @@ import { interpret, testKey } from './ai.js';
 import { buildQuotePdf, pdfFileName } from './pdf.js';
 import { inr, totals, phoneKey, fmtDate, quoteLabel, norm, round2 } from './util.js';
 
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
 // ---------- tiny DOM helpers ----------
 const view = document.getElementById('view');
 const $ = (s, r = document) => r.querySelector(s);
@@ -73,7 +75,7 @@ async function router() {
   }
   location.hash = '#/';
 }
-window.addEventListener('hashchange', router);
+window.addEventListener('hashchange', () => { if (recog) { try { recog.abort(); } catch { /* ignore */ } recog = null; } router(); });
 
 // ---------- draft (quote being made) ----------
 const DRAFT_KEY = 'draft';
@@ -152,7 +154,7 @@ async function productEdit(id) {
       updatedAt: Date.now(), createdAt: p.createdAt || Date.now(),
     });
     toast('Saved');
-    history.back();
+    location.hash = '#/products';
   };
   screen(isNew ? 'Add product' : 'Edit product', { back: '#/products' },
     h('form', { class: 'form', onsubmit: save },
@@ -162,7 +164,7 @@ async function productEdit(id) {
       h('button', { class: 'btn primary wide', type: 'submit' }, 'Save'),
       !isNew ? h('button', {
         class: 'btn danger wide', type: 'button',
-        onclick: async () => { if (confirm(`Delete ${p.name}? Old quotes keep their copy.`)) { await db.del('products', p.id); history.back(); } },
+        onclick: async () => { if (confirm(`Delete ${p.name}? Old quotes keep their copy.`)) { await db.del('products', p.id); location.hash = '#/products'; } },
       }, 'Delete') : null));
   if (isNew) name.focus();
 }
@@ -203,7 +205,7 @@ async function customerEdit(id) {
     if (all.some((o) => o.id !== c.id && phoneKey(o.phone) === phoneKey(f.phone.value))) return toast('Another customer has this phone number');
     await db.put('customers', { ...c, name: f.name.value.trim(), phone: f.phone.value.trim(), email: f.email.value.trim(), address: f.address.value.trim(), updatedAt: Date.now() });
     toast('Saved');
-    history.back();
+    location.hash = '#/customers';
   };
   const quotes = isNew ? [] : (await db.getAll('quotes')).filter((q) => q.isLatest && q.customerId === c.id).sort((a, b) => b.createdAt - a.createdAt);
   screen(isNew ? 'Add customer' : 'Edit customer', { back: '#/customers' },
@@ -212,7 +214,7 @@ async function customerEdit(id) {
       h('button', { class: 'btn primary wide', type: 'submit' }, 'Save'),
       !isNew ? h('button', {
         class: 'btn danger wide', type: 'button',
-        onclick: async () => { if (confirm(`Delete ${c.name}? Old quotes keep their copy.`)) { await db.del('customers', c.id); history.back(); } },
+        onclick: async () => { if (confirm(`Delete ${c.name}? Old quotes keep their copy.`)) { await db.del('customers', c.id); location.hash = '#/customers'; } },
       }, 'Delete') : null),
     quotes.length ? h('section', {}, h('h2', {}, 'Quotes'), h('div', { class: 'list' }, quotes.map(quoteRow))) : null);
 }
@@ -258,6 +260,11 @@ async function settingsScreen() {
     catch (e) { toast('Key check failed: ' + (e.status === 401 ? 'key rejected' : e.message), 6000); }
   };
 
+  // Build the backup file up front so the share sheet opens straight from the tap (iPhone requirement).
+  let backup = null;
+  const backupShare = h('button', { class: 'btn wide', disabled: true, onclick: () => shareFile(backup) }, 'Share backup (WhatsApp, Drive, email)…');
+  const backupDl = h('button', { class: 'btn wide', disabled: true, onclick: () => saveFile(backup) }, 'Download backup (.json)');
+  backupFile().then((f) => { backup = f; backupShare.disabled = false; backupDl.disabled = false; });
   const importInput = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: (e) => importBackup(e.target.files[0]) });
 
   screen('Settings', { back: '#/' },
@@ -278,23 +285,18 @@ async function settingsScreen() {
     h('section', { class: 'form' },
       h('h2', {}, 'Backup'),
       h('p', { class: 'muted' }, 'Data lives only on this phone. Export a backup regularly and keep it on WhatsApp, Drive or email.'),
-      h('button', { class: 'btn wide', onclick: exportBackup }, 'Export backup (.json)'),
+      backupShare, backupDl,
       h('button', { class: 'btn wide', onclick: () => importInput.click() }, 'Import backup…'),
       importInput),
     h('p', { class: 'muted center' }, 'Quote Maker POC'));
 }
 
-async function exportBackup() {
+async function backupFile() {
   const data = { app: 'quotemaker', format: 1, exportedAt: new Date().toISOString() };
   for (const st of db.STORES) data[st] = await db.getAll(st);
   data.settings = data.settings.filter((x) => x.key === 'main').map(({ apiKey, ...rest }) => rest); // never export the key
-  const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
   const name = `quotemaker-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  const file = new File([blob], name, { type: 'application/json' });
-  if (navigator.canShare && navigator.canShare({ files: [file] }) && confirm('Share the backup file? (Cancel = download it)')) {
-    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
-  }
-  download(blob, name);
+  return new File([JSON.stringify(data, null, 1)], name, { type: 'application/json' });
 }
 
 async function importBackup(file) {
@@ -312,6 +314,25 @@ async function importBackup(file) {
   if (s) await db.saveSettings({ ...current, ...s, apiKey: current.apiKey });
   toast('Backup imported');
   router();
+}
+
+// Share a file. Must be called directly from a tap with the file already built.
+async function shareFile(file) {
+  if (!file) return;
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); } // files only: WhatsApp drops the file if text is added
+    catch (e) { if (e.name !== 'AbortError') toast('Could not share: ' + e.message, 5000); }
+  } else {
+    toast('Sharing files is not supported here. Downloading instead.');
+    download(file, file.name);
+  }
+}
+
+// Save a file to the phone. On iPhone the share sheet's "Save to Files" is the reliable way.
+function saveFile(file) {
+  if (!file) return;
+  if (IS_IOS && navigator.canShare && navigator.canShare({ files: [file] })) return shareFile(file);
+  download(file, file.name);
 }
 
 function download(blob, name) {
@@ -379,55 +400,72 @@ async function newQuoteItems() {
   const persist = () => saveDraft(d);
 
   // --- input area ---
-  const input = h('textarea', { rows: 3, placeholder: 'Type or speak items, e.g. "10 PVC pipe 4 inch, 5 elbow at 45" or "be kilo khili 120 ma"', enterkeyhint: 'send' });
+  const input = h('textarea', { rows: 3, value: d.pending || '', oninput: () => { d.pending = input.value; persist(); }, placeholder: 'Type or speak items, e.g. "10 PVC pipe 4 inch, 5 elbow at 45" or "be kilo khili 120 ma"', enterkeyhint: 'send' });
   const status = h('div', { class: 'status' }, d.reply || '');
   const questionsBox = h('div', { class: 'questions' });
   const sendBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => send() }, 'Add');
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let lang = s.speechLang || 'en-IN';
+  let lang = s.speechLang === 'gu-IN' ? 'gu-IN' : 'en-IN';
   const langBtn = h('button', { class: 'btn lang', type: 'button', title: 'Voice language', onclick: () => {
     lang = lang === 'en-IN' ? 'gu-IN' : 'en-IN';
     langBtn.textContent = lang === 'gu-IN' ? 'ગુ' : 'EN';
+    db.getSettings().then((cur) => db.saveSettings({ ...cur, speechLang: lang }));
   } }, lang === 'gu-IN' ? 'ગુ' : 'EN');
   const micBtn = h('button', { class: 'btn mic', type: 'button', 'aria-label': 'Speak', onclick: () => toggleMic() }, '🎤');
 
+  // Stop listening. iPhone Safari often ignores stop() or never fires onend,
+  // so reset the button straight away and force-abort if it keeps going.
+  function stopMic() {
+    const r = recog;
+    recog = null;
+    micBtn.classList.remove('on');
+    micBtn.textContent = '🎤';
+    if (!r) return;
+    try { r.stop(); } catch { /* ignore */ }
+    setTimeout(() => { try { r.abort(); } catch { /* ignore */ } }, 600);
+  }
+
   function toggleMic() {
     if (!SR) { toast('Voice typing is not available here. Tap the mic on your keyboard instead.', 5000); input.focus(); return; }
-    if (recog) { recog.stop(); return; }
+    if (recog) { stopMic(); return; }
     const base = input.value ? input.value.replace(/\s*$/, ' ') : '';
-    recog = new SR();
-    recog.lang = lang;
-    recog.interimResults = true;
-    recog.continuous = true;
-    recog.onresult = (ev) => {
+    const r = new SR();
+    recog = r;
+    r.lang = lang;
+    r.interimResults = true;
+    r.continuous = !IS_IOS;
+    r.onresult = (ev) => {
+      if (recog !== r) return; // ignore late results after stopping
       let txt = '';
       for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
       input.value = base + txt;
+      d.pending = input.value; persist();
     };
-    recog.onerror = (ev) => {
+    r.onerror = (ev) => {
       if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') toast('Microphone blocked. Allow it in settings, or use the mic on your keyboard.', 6000);
       else if (ev.error !== 'no-speech' && ev.error !== 'aborted') toast('Voice error: ' + ev.error);
+      if (recog === r) stopMic();
     };
-    recog.onend = () => { recog = null; micBtn.classList.remove('on'); };
-    try { recog.start(); micBtn.classList.add('on'); }
+    r.onend = () => { if (recog === r) stopMic(); };
+    try { r.start(); micBtn.classList.add('on'); micBtn.textContent = '■'; }
     catch { recog = null; toast('Could not start voice. Use the mic on your keyboard.'); }
   }
 
   async function send(textOverride) {
     const message = (textOverride ?? input.value).trim();
     if (!message) return;
-    if (recog) recog.stop();
+    if (recog) stopMic();
     sendBtn.disabled = true; sendBtn.textContent = '…';
     status.textContent = 'Understanding…';
     status.className = 'status busy';
     try {
       const res = await interpret({ apiKey: s.apiKey, model: s.model, products, items: d.items, message });
       applyOps(res.ops);
-      d.questions = [...(d.questions || []), ...res.questions.map((q) => ({ ...q, options: q.options.filter((id) => byId()[id]) }))];
+      d.questions = [...(d.questions || []), ...res.questions.map((q) => ({ ...q, options: [...new Set(q.options.map((o) => findProduct(o)?.id).filter(Boolean))] }))];
       d.reply = res.reply;
       status.textContent = res.reply;
       status.className = 'status';
-      if (!textOverride) input.value = '';
+      if (!textOverride) { input.value = ''; d.pending = ''; }
       await persist();
       renderQuestions(); renderItems();
     } catch (e) {
@@ -439,13 +477,17 @@ async function newQuoteItems() {
   }
 
   // Apply Claude's edits. Standard prices come from the catalog here, not from Claude.
+  function findProduct(ref) {
+    if (!ref) return null;
+    return byId()[ref] || products.find((p) => norm(p.name) === norm(ref)) || null;
+  }
+
   function applyOps(ops) {
-    const map = byId();
     const removed = new Set();
     for (const op of ops) {
       const idx = op.line - 1;
       if (op.op === 'add') {
-        const p = op.product_id && map[op.product_id];
+        const p = findProduct(op.product_id) || findProduct(op.name);
         const qty = op.qty > 0 ? op.qty : 1;
         if (p) {
           const price = op.unit_price >= 0 ? op.unit_price : p.price;
@@ -490,17 +532,24 @@ async function newQuoteItems() {
   const itemsBox = h('div', { class: 'items' });
   const totalsBox = h('div', { class: 'totals' });
   const discount = h('input', { type: 'number', inputmode: 'decimal', min: 0, step: 'any', value: d.discount || '', placeholder: '0',
-    oninput: () => { d.discount = Number(discount.value) || 0; renderTotals(); persist(); } });
+    oninput: () => { d.discount = Math.max(0, Number(discount.value) || 0); renderTotals(); persist(); } });
   const notes = h('textarea', { rows: 2, value: d.notes || '', placeholder: 'Notes for the customer (optional)', oninput: () => { d.notes = notes.value; persist(); } });
   const productNames = h('datalist', { id: 'product-names' }, products.map((p) => h('option', { value: p.name })));
 
+  const tSub = h('span'), tTax = h('span'), tTotal = h('span'), taxLabel = h('span');
+  const taxRow = h('div', {}, taxLabel, tTax);
+  fill(totalsBox,
+    h('div', {}, h('span', {}, 'Subtotal'), tSub),
+    h('div', {}, h('span', {}, 'Discount ₹'), discount),
+    taxRow,
+    h('div', { class: 'grand' }, h('span', {}, 'Total'), tTotal));
   function renderTotals() {
     const t = totals(d.items, d.discount, s.taxPercent);
-    fill(totalsBox, 
-      h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, inr(t.subtotal))),
-      h('div', {}, h('span', {}, 'Discount ₹'), discount),
-      t.taxPercent ? h('div', {}, h('span', {}, `Tax ${t.taxPercent}%`), h('span', {}, inr(t.tax))) : null,
-      h('div', { class: 'grand' }, h('span', {}, 'Total'), h('span', {}, inr(t.total))));
+    tSub.textContent = inr(t.subtotal);
+    taxRow.hidden = !t.taxPercent;
+    taxLabel.textContent = `Tax ${t.taxPercent}%`;
+    tTax.textContent = inr(t.tax);
+    tTotal.textContent = inr(t.total);
   }
 
   function renderItems() {
@@ -532,8 +581,8 @@ async function newQuoteItems() {
           } else it.isNew = true;
           upd();
         } });
-        const qty = h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: 0, value: it.qty, oninput: () => { it.qty = Number(qty.value) || 0; upd(); } });
-        const price = h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: 0, value: it.unitPrice, oninput: () => { it.unitPrice = Number(price.value) || 0; upd(); } });
+        const qty = h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: 0, value: it.qty, oninput: () => { it.qty = Math.max(0, Number(qty.value) || 0); upd(); } });
+        const price = h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: 0, value: it.unitPrice, oninput: () => { it.unitPrice = Math.max(0, Number(price.value) || 0); upd(); } });
         return h('div', { class: 'item' },
           h('div', { class: 'item-top' }, h('span', { class: 'n' }, i + 1), name,
             h('button', { class: 'x', type: 'button', 'aria-label': 'Remove', onclick: () => { d.items.splice(i, 1); persist(); renderItems(); } }, '×')),
@@ -674,22 +723,15 @@ async function quoteView(quoteNo, versionStr) {
   const s = await db.getSettings();
   const t = q.totals;
 
-  const getPdf = async () => {
-    const blob = await buildQuotePdf(q, s);
-    return new File([blob], pdfFileName(q), { type: 'application/pdf' });
-  };
-  const share = async () => {
-    try {
-      const file = await getPdf();
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: `Quotation ${quoteLabel(q)}`, text: `Quotation ${quoteLabel(q)} from ${s.businessName}: ${inr(t.total)}` });
-      } else {
-        toast('Sharing files is not supported in this browser. Downloading instead.');
-        download(file, file.name);
-      }
-    } catch (e) { if (e.name !== 'AbortError') toast('Could not share: ' + e.message, 5000); }
-  };
-  const dl = async () => { try { const f = await getPdf(); download(f, f.name); } catch (e) { toast('Could not make PDF: ' + e.message, 5000); } };
+  let pdf = null;
+  const shareBtn = h('button', { class: 'btn primary', disabled: true, onclick: () => shareFile(pdf) }, 'Preparing PDF…');
+  const dlBtn = h('button', { class: 'btn', disabled: true, onclick: () => saveFile(pdf) }, IS_IOS ? 'Save PDF' : 'Download PDF');
+  buildQuotePdf(q, s)
+    .then((blob) => {
+      pdf = new File([blob], pdfFileName(q), { type: 'application/pdf' });
+      shareBtn.disabled = false; dlBtn.disabled = false; shareBtn.textContent = 'Share PDF';
+    })
+    .catch((e) => { shareBtn.textContent = 'PDF failed'; toast('Could not make PDF: ' + e.message, 6000); });
   const edit = async (asNew) => {
     const draft = await loadDraft();
     if (draft && (draft.items.length || draft.customer.name) && !confirm('Discard the other unsaved quote?')) return;
@@ -726,8 +768,7 @@ async function quoteView(quoteNo, versionStr) {
       h('div', { class: 'grand' }, h('span', {}, 'Total'), h('span', {}, inr(t.total)))),
     q.notes ? h('p', { class: 'muted' }, 'Notes: ' + q.notes) : null,
     h('div', { class: 'actions-grid' },
-      h('button', { class: 'btn primary', onclick: share }, 'Share PDF'),
-      h('button', { class: 'btn', onclick: dl }, 'Download PDF'),
+      shareBtn, dlBtn,
       h('button', { class: 'btn', onclick: () => edit(false) }, 'Edit (new version)'),
       h('button', { class: 'btn ghost', onclick: () => edit(true) }, 'Copy to new quote')));
 }
@@ -735,6 +776,11 @@ async function quoteView(quoteNo, versionStr) {
 // ---------- boot ----------
 db.persist();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('./sw.js').then((reg) => reg.update()).catch(() => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !reloaded) { reloaded = true; location.reload(); }
+  });
 }
 router();

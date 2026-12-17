@@ -18,7 +18,7 @@ h2 { font-size: 15px; margin: 22px 0 8px; color: var(--muted); text-transform: u
 }
 .bar a { color: #fff; text-decoration: none; font-size: 26px; width: 36px; text-align: center; line-height: 1; }
 .bar .back { width: 36px; font-size: 34px; }
-.content { max-width: 680px; margin: 0 auto; padding: 14px 14px calc(env(safe-area-inset-bottom) + 110px); }
+.content { max-width: 680px; margin: 0 auto; padding: 14px 14px calc(env(safe-area-inset-bottom) + 40px); }
 
 input, textarea, select {
   width: 100%; font: inherit; font-size: 16px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px;
@@ -118,10 +118,9 @@ summary { color: var(--accent); padding: 8px 0; cursor: pointer; }
 .totals .grand { font-size: 20px; font-weight: 800; border-top: 1px solid var(--line); padding-top: 10px; }
 
 .sticky-actions {
-  position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; justify-content: flex-end;
-  padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px); background: rgba(255,255,255,.96); border-top: 1px solid var(--line);
+  display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px;
 }
-.sticky-actions .btn.primary { flex: 1; max-width: 420px; }
+.sticky-actions .btn.primary { flex: 1; }
 
 .versions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; color: var(--muted); }
 .chip { padding: 4px 12px; border-radius: 20px; border: 1px solid var(--line); background: #fff; text-decoration: none; color: var(--ink); }
@@ -134,10 +133,12 @@ table.qt { width: 100%; border-collapse: collapse; background: #fff; border-radi
 .actions-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
 
 .toast {
-  position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 84px); transform: translateX(-50%); z-index: 50;
+  position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 24px); transform: translateX(-50%); z-index: 50;
   background: #222; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 15px; max-width: 90vw; text-align: center;
   box-shadow: 0 4px 18px rgba(0,0,0,.2);
 }
 
 .secret { -webkit-text-security: disc; text-security: disc; font-family: monospace; }
 .secret:focus { -webkit-text-security: none; text-security: none; }
+.btn:disabled { cursor: default; }
+[hidden] { display: none !important; }

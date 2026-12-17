@@ -73,7 +73,7 @@ function linesText(items) {
 
 export async function interpret({ apiKey, model, products, items, message }) {
   if (!apiKey) throw new Error('Add your Anthropic API key in Settings first.');
-  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 2 });
+  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 2, timeout: 60000 });
   let response;
   try {
     response = await client.messages.create({
@@ -103,7 +103,7 @@ export async function interpret({ apiKey, model, products, items, message }) {
 
 // Quick check that a key works (tiny request).
 export async function testKey(apiKey, model) {
-  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 0 });
+  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 0, timeout: 30000 });
   await client.messages.create({
     model: model || 'claude-haiku-5-5',
     max_tokens: 512,

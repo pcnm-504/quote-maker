@@ -1,5 +1,5 @@
 // Offline support: fetch fresh files when online, fall back to the cache offline.
-const CACHE = 'quotemaker-v2';
+const CACHE = 'quotemaker-v3';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/db.js', './js/ai.js', './js/pdf.js', './js/util.js', './js/vendor/anthropic.js',
@@ -18,7 +18,11 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(caches.open(CACHE).then(async (cache) => {
     // Network first so updates show up straight away; cache when offline.
     try {
-      const res = await fetch(e.request, { cache: 'no-cache' });
+      // Give up on a slow network after 4 s and use the saved copy.
+      const res = await Promise.race([
+        fetch(e.request, { cache: 'no-cache' }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 4000)),
+      ]);
       if (res.ok) cache.put(e.request, res.clone());
       return res;
     } catch {
