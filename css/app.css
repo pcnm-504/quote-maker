@@ -138,3 +138,6 @@ table.qt { width: 100%; border-collapse: collapse; background: #fff; border-radi
   background: #222; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 15px; max-width: 90vw; text-align: center;
   box-shadow: 0 4px 18px rgba(0,0,0,.2);
 }
+
+.secret { -webkit-text-security: disc; text-security: disc; font-family: monospace; }
+.secret:focus { -webkit-text-security: none; text-security: none; }

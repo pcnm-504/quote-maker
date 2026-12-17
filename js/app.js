@@ -222,7 +222,7 @@ async function settingsScreen() {
   const s = await db.getSettings();
   const inp = (k, attrs = {}) => h('input', { value: s[k] ?? '', autocomplete: 'off', ...attrs });
   const f = {
-    apiKey: inp('apiKey', { type: 'password', placeholder: 'sk-ant-...' }),
+    apiKey: inp('apiKey', { type: 'text', class: 'secret', placeholder: 'sk-ant-...', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'data-1p-ignore': true, 'data-lpignore': 'true' }),
     model: inp('model'),
     businessName: inp('businessName'),
     businessPhone: inp('businessPhone', { type: 'tel' }),
@@ -248,18 +248,20 @@ async function settingsScreen() {
     return out;
   };
   const save = async (e) => { e.preventDefault(); await db.saveSettings(collect()); toast('Settings saved'); };
+  // Save automatically whenever a field changes, so nothing is lost if Save isn't tapped.
+  const autosave = async () => { await db.saveSettings(collect()); };
   const test = async () => {
     const k = f.apiKey.value.trim();
     if (!k) return toast('Paste a key first');
     toast('Checking key…', 1500);
-    try { await testKey(k, f.model.value.trim()); toast('Key works ✓'); }
+    try { await testKey(k, f.model.value.trim()); await autosave(); toast('Key works and is saved ✓'); }
     catch (e) { toast('Key check failed: ' + (e.status === 401 ? 'key rejected' : e.message), 6000); }
   };
 
   const importInput = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: (e) => importBackup(e.target.files[0]) });
 
   screen('Settings', { back: '#/' },
-    h('form', { class: 'form', onsubmit: save },
+    h('form', { class: 'form', onsubmit: save, onchange: autosave, oninput: autosave, autocomplete: 'off' },
       h('h2', {}, 'Claude'),
       field('Anthropic API key', f.apiKey, 'Stored only on this phone. Used to understand typed and spoken items.'),
       h('button', { class: 'btn', type: 'button', onclick: test }, 'Test key'),
